@@ -94,7 +94,8 @@ function WriteNote() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
-  const mine = who === email || (isAdmin && who === ALL);
+  // Sale sửa báo cáo của mình; quản trị sửa được báo cáo của mọi sale (khi dữ liệu sale nhập chưa đúng)
+  const mine = who === email || isAdmin;
   const id = `${period.key}_${who}`;
   const card = useCardRef();
 
@@ -133,7 +134,7 @@ function WriteNote() {
       await setDoc(doc(db, 'dailyNotes', id), {
         note: f.summary, summary: f.summary, custom: f.custom, manual: f.manual, extraLong: f.extraLong, newNames: f.newNames, extraOrders: f.extraOrders, extras: f.extras, extrasView, stats: statsSnapshot(stats),
         date: period.key, period: period.type, periodFrom: period.from, periodTo: period.to, periodLabel: period.label,
-        submittedDate: today(), ownerEmail: who, ownerName: who === ALL ? 'Toàn công ty' : profile.name, updatedAt: serverTimestamp(),
+        submittedDate: today(), ownerEmail: who, ownerName: who === ALL ? 'Toàn công ty' : who === email ? profile.name : staffName(who), updatedAt: serverTimestamp(), updatedBy: email,
       }, { merge: true });
       setSaved(true);
       saveLabels(who, f.extras.map((x) => x.label).filter(Boolean));
@@ -177,7 +178,8 @@ function WriteNote() {
         </div>
         <form className="card" onSubmit={save} style={{ flex: '1 1 300px', minWidth: 280 }}>
           <p className="small" style={{ marginTop: 0 }}>Số liệu tự lấy từ Hoạt động, Ghi nhận công nợ, Đơn hàng (đã chốt), Thu tiền trong {unit} ({fmtDate(period.from)} – {fmtDate(period.to)}); nợ quá hạn lấy từ file công nợ theo hóa đơn mới nhất.</p>
-          <h3 className="section-title" style={{ marginTop: 0 }}>Số liệu <span className="small">(để trống = lấy tự động; số nào app chưa có thì tự nhập)</span></h3>
+          <h3 className="section-title" style={{ marginTop: 0 }}>Số liệu <span className="small">(ô để trống = dùng số tự động; số nào chưa đúng thì gõ số đúng vào ô đó)</span></h3>
+          {who !== email && isAdmin && <div className="warn-box" style={{ marginBottom: 8 }}>Đang sửa báo cáo của <b>{whoName(who, staffName)}</b> — bấm Lưu để ghi đè báo cáo của người này.</div>}
           <div className="form-grid">
             {MANUAL.map(([k, l, u]) => {
               const a = autoOf(auto, k);
@@ -186,7 +188,7 @@ function WriteNote() {
               return (
                 <Field key={k} label={`${l} (${u})`}>
                   <input inputMode="decimal" disabled={!mine} value={raw === '' ? '' : (String(raw).endsWith('.') ? fmt(String(raw).slice(0, -1)) + '.' : fmt(raw))}
-                    placeholder={`Tự động: ${fmt(a || 0)}`} onChange={(e) => setM(k, e.target.value.replace(/,/g, '').replace(/[^\d.]/g, ''))} />
+                    placeholder={mine ? `Tự động: ${fmt(a || 0)} — gõ số để sửa` : `Tự động: ${fmt(a || 0)}`} onChange={(e) => setM(k, e.target.value.replace(/,/g, '').replace(/[^\d.]/g, ''))} />
                 </Field>
               );
             })}
@@ -240,7 +242,7 @@ function WriteNote() {
           {msg && <div className="ok-box">{msg}</div>}
           <div className="form-actions">
             <AddFieldButton module="dailyNotes" label="+ Thêm trường" />
-            {mine ? <button className="btn primary">Lưu {TYPE_NAME[type].toLowerCase()}</button> : <span className="small">Chỉ xem — ghi chú do {whoName(who, staffName)} viết</span>}
+            {mine ? <button className="btn primary">Lưu {TYPE_NAME[type].toLowerCase()}</button> : <span className="small">Chỉ xem</span>}
           </div>
         </form>
       </div>
