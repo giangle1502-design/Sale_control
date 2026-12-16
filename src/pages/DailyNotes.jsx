@@ -84,7 +84,11 @@ function WriteNote() {
   const [type, setType] = useState('week');
   const options = useMemo(() => periodOptions(type), [type]);
   const [key, setKey] = useState(options[0].key);
-  const period = options.find((p) => p.key === key) || options[0];
+  const base = options.find((p) => p.key === key) || options[0];
+  // Khoảng ngày tính số liệu: mặc định theo kỳ, sửa được (VD: tuần tính từ thứ 7 tuần trước, hoặc dữ liệu nhập trễ)
+  const [rng, setRng] = useState(null);
+  const period = { ...base, from: rng?.from || base.from, to: rng?.to || base.to };
+  const custom = period.from !== base.from || period.to !== base.to;
   const [who, setWho] = useState(email); // quản trị xem được báo cáo của từng sale hoặc toàn công ty
   const [f, setF] = useState({ summary: '', custom: {}, manual: {}, extraLong: [], newNames: '', extraOrders: [], extras: [] });
   const [msg, setMsg] = useState('');
@@ -96,10 +100,11 @@ function WriteNote() {
 
   useEffect(() => { setKey(periodOptions(type)[0].key); }, [type]);
   useEffect(() => {
-    setMsg(''); setErr('');
+    setMsg(''); setErr(''); setRng(null);
     getDoc(doc(db, 'dailyNotes', id)).then((s) => {
       const d = s.exists() && s.data().period === period.type ? s.data() : {};
       setSaved(!!d.period);
+      setRng(d.periodFrom && d.periodTo && (d.periodFrom !== base.from || d.periodTo !== base.to) ? { from: d.periodFrom, to: d.periodTo } : null);
       // báo cáo cũ (3 ô) gộp vào ghi chú
       const old = [d.summary, d.issues && 'Khó khăn / Đề xuất: ' + d.issues, d.plan && 'Kế hoạch kỳ tới: ' + d.plan].filter(Boolean).join('\n');
       setF({ summary: d.note ?? old, custom: d.custom || {}, manual: d.manual || {}, extraLong: d.extraLong || [], newNames: d.newNames || '', extraOrders: d.extraOrders || [],
@@ -117,6 +122,7 @@ function WriteNote() {
   const setX = (i, p) => setF((o) => ({ ...o, extraLong: o.extraLong.map((r, j) => (j === i ? { ...r, ...p } : r)) }));
   const unit = type === 'week' ? 'tuần' : 'tháng';
   const title = `${TYPE_NAME[period.type].toUpperCase()} – ${period.label}`;
+  const setDate = (k, v) => { if (!v) return; const n = { from: period.from, to: period.to, [k]: v }; if (n.from > n.to) return setErr('Từ ngày phải trước Đến ngày'); setErr(''); setRng(n); };
   const whoLabel = who === ALL ? 'Toàn công ty' : `Sale: ${whoName(who, staffName)}`;
 
   const save = async (e) => {
@@ -153,6 +159,11 @@ function WriteNote() {
             {staffList.filter((x) => x.email !== email).map((x) => <option key={x.email} value={x.email}>{x.name || x.email}</option>)}
           </select>
         )}
+        <span className="small">Từ ngày</span>
+        <input type="date" value={period.from} onChange={(e) => setDate('from', e.target.value)} disabled={!mine} />
+        <span className="small">đến</span>
+        <input type="date" value={period.to} onChange={(e) => setDate('to', e.target.value)} disabled={!mine} />
+        {custom && <button type="button" className="btn sm" onClick={() => setRng(null)} title={`Về ${fmtDate(base.from)} – ${fmtDate(base.to)}`}>↺ Về ngày mặc định</button>}
         {saved && <span className="badge green">Đã nộp – có thể sửa lại</span>}
       </div>
       <ErrorBox error={auto.error} />
