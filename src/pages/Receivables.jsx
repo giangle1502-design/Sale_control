@@ -55,7 +55,8 @@ export async function saveSnapshot(entity, asOf, buckets, rows, staffList = []) 
 }
 // Tách bản chụp theo từng sale (ownerSnaps) để sale tự xem được số tiền thu nợ của mình trong báo cáo tuần/tháng
 export async function splitSnapshot(snap, staffList = []) {
-  const id = snapId(snap.entity || 'VAP', snap.asOf);
+  if (!snap.asOf) return;
+  const id = snap.id || snapId(snap.entity || 'VAP', snap.asOf); // bản cũ có mã riêng (VD: chỉ có ngày) → dùng đúng mã đó
   const by = new Map();
   (snap.rows || []).forEach((r) => {
     const o = staffForGroup(staffList, r.group, '')?.email || r.owner || '';

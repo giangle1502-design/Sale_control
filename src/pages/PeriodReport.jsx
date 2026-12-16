@@ -49,6 +49,7 @@ export function collectedBetween(prevRows, curRows) {
 }
 // Chọn cặp bản chụp cho kỳ: trước = bản mới nhất có ngày < đầu kỳ; sau = bản mới nhất có ngày ≤ cuối kỳ
 export function snapPairs(snaps, from, to) {
+  snaps = snaps.filter((x) => x && x.asOf);
   const ents = [...new Set(snaps.map((x) => x.entity || 'VAP'))];
   return ents.map((e) => {
     const l = snaps.filter((x) => (x.entity || 'VAP') === e).sort((a, b) => a.asOf.localeCompare(b.asOf));
@@ -85,14 +86,14 @@ export function usePeriodStats(owner, period) {
     (async () => {
       let list;
       if (seeAll) {
-        const all = (await getDocs(collection(db, 'receivableSnapshots'))).docs.map((d) => ({ id: d.id, ...d.data() }));
+        const all = (await getDocs(collection(db, 'receivableSnapshots'))).docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => x.asOf && Array.isArray(x.rows));
         if (staffList.length) for (const x of all.filter((y) => !y.split)) await splitSnapshot(x, staffList).catch(() => {});
         const byOwner = (x) => (owner ? { ...x, rows: (x.rows || []).filter((r) => (staffForGroup(staffList, r.group, '')?.email || r.owner) === owner) } : x);
         // trùng ngày: ưu tiên bản có ghi pháp nhân
         const m = new Map(); all.forEach((x) => { const k = (x.entity || 'VAP') + '|' + x.asOf; if (!m.has(k) || x.entity) m.set(k, x); });
         list = [...m.values()].map(byOwner);
       } else {
-        list = (await getDocs(query(collection(db, 'ownerSnaps'), where('owner', '==', me)))).docs.map((d) => d.data());
+        list = (await getDocs(query(collection(db, 'ownerSnaps'), where('owner', '==', me)))).docs.map((d) => d.data()).filter((x) => x.asOf && Array.isArray(x.rows));
       }
       if (!off) setSnaps(list);
     })().catch(() => { if (!off) setSnaps([]); });
