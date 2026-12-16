@@ -8,7 +8,7 @@ import { formatCode } from '../lib/codes';
 
 const MODULES = [
   ['activities', 'Hoạt động KH'], ['quotes', 'Báo giá'], ['items', 'Cột dòng hàng (Lot, NSX…)'], ['orders', 'Đơn hàng'], ['payments', 'Thu tiền'],
-  ['tasks', 'Công việc'], ['customers', 'Khách hàng'], ['dailyNotes', 'Báo cáo ngày'],
+  ['tasks', 'Công việc'], ['customers', 'Khách hàng'], ['products', 'Mặt hàng'], ['dailyNotes', 'Báo cáo tuần/tháng'], ['debtNotes', 'Ghi nhận công nợ'],
 ];
 const TYPES = [['text', 'Chữ'], ['textarea', 'Đoạn văn'], ['number', 'Số'], ['date', 'Ngày'], ['select', 'Danh sách chọn'], ['checkbox', 'Có/Không']];
 
