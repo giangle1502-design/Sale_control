@@ -113,6 +113,11 @@ service cloud.firestore {
     match /receivableSnapshots/{id} {
       allow read, write: if isAdmin() || isAccountant();
     }
+    // Bản chụp công nợ tách theo sale: sale đọc phần của mình (tính tiền thu nợ trong báo cáo tuần/tháng)
+    match /ownerSnaps/{id} {
+      allow read: if isAdmin() || isAccountant() || (isStaff() && resource.data.owner == me());
+      allow write: if isAdmin() || isAccountant();
+    }
 
     // Hàng đã xuất (Ecount, nhập theo ngày/tuần): admin xem & nhập; sale xem dòng của mình
     match /shipments/{id} {

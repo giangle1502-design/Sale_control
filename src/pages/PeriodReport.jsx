@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import { useQuery } from '../lib/hooks';
 import { scopedQuery } from '../lib/data';
 import { fmtDate, norm, num, orderKg, REVENUE_STATUSES, today } from '../lib/utils';
+import { splitSnapshot, staffForGroup } from './Receivables';
 
 // ============================================================================
 // Báo cáo tuần / tháng dùng chung: tự tổng hợp số liệu của 1 sale (hoặc cả công ty) trong kỳ
@@ -16,9 +17,51 @@ const daysLate = (due, ref) => (due && due < ref ? Math.round((Date.parse(ref) -
 const custKey = (x) => (x.customerId ? 'id:' + x.customerId : 'n:' + norm(x.customerName || '').replace(/ /g, ''));
 const COMPANY = { VAP: 'VAP', PLA: 'PLA', DAM: 'DAM' };
 
+// ---------------------------------------------------------------------------
+// Tiền đã thu nợ = so sánh 2 lần nhập file công nợ: bản cuối kỳ trước ↔ bản mới nhất trong kỳ (từng pháp nhân).
+// Có chi tiết hóa đơn: thu = phần giảm của từng hóa đơn cũ (hóa đơn biến mất = đã thu hết);
+// không có (file tuổi nợ cũ): thu = phần giảm tổng nợ của từng khách.
+// ---------------------------------------------------------------------------
+const nameKey = (r) => norm(r.name || '').replace(/ /g, '');
+function mergeRows(rows) {
+  const m = new Map();
+  (rows || []).forEach((r) => {
+    const k = nameKey(r); const o = m.get(k);
+    if (!o) m.set(k, { name: r.name, amount: num(r.amount), inv: r.inv ? [...r.inv] : null });
+    else { o.amount += num(r.amount); o.inv = o.inv && r.inv ? [...o.inv, ...r.inv] : null; }
+  });
+  return m;
+}
+export function collectedBetween(prevRows, curRows) {
+  const P = mergeRows(prevRows); const C = mergeRows(curRows);
+  let total = 0; const list = [];
+  P.forEach((p, k) => {
+    const c = C.get(k);
+    let v;
+    if (p.inv && (!c || c.inv)) {
+      const cm = new Map(); (c?.inv || []).forEach((x) => cm.set(x.n, (cm.get(x.n) || 0) + num(x.r)));
+      const pm = new Map(); p.inv.forEach((x) => pm.set(x.n, (pm.get(x.n) || 0) + num(x.r)));
+      v = 0; pm.forEach((r, n) => { v += Math.max(0, r - (cm.get(n) || 0)); });
+    } else v = Math.max(0, p.amount - num(c?.amount));
+    if (v > 0.5) { total += v; list.push({ name: p.name, amount: v }); }
+  });
+  return { total, list: list.sort((a, b) => b.amount - a.amount) };
+}
+// Chọn cặp bản chụp cho kỳ: trước = bản mới nhất có ngày < đầu kỳ; sau = bản mới nhất có ngày ≤ cuối kỳ
+export function snapPairs(snaps, from, to) {
+  const ents = [...new Set(snaps.map((x) => x.entity || 'VAP'))];
+  return ents.map((e) => {
+    const l = snaps.filter((x) => (x.entity || 'VAP') === e).sort((a, b) => a.asOf.localeCompare(b.asOf));
+    const prev = l.filter((x) => x.asOf < from).pop();
+    const cur = l.filter((x) => x.asOf <= to && (!prev || x.asOf > prev.asOf)).pop();
+    return prev && cur ? { entity: e, prev, cur } : null;
+  }).filter(Boolean);
+}
+
 // owner: email sale; '' = toàn công ty (chỉ quản trị)
 export function usePeriodStats(owner, period) {
-  const { isAdmin, email } = useApp();
+  const { isAdmin, isAccountant, email, staffList } = useApp();
+  const seeAll = isAdmin || isAccountant;
   const me = owner || email;
   const scope = { me, isAdmin, staffFilter: owner, from: period.from, to: period.to };
   const deps = [owner, period.from, period.to];
@@ -34,6 +77,27 @@ export function usePeriodStats(owner, period) {
     () => (batchIds?.length ? query(collection(db, 'invoiceDebts'), where('batchId', 'in', batchIds.slice(0, 10)), ...(owner ? [where('ownerEmail', '==', owner)] : [])) : null),
     [(batchIds || []).join(','), owner]
   );
+
+  // Bản chụp công nợ: quản trị/kế toán đọc bản đầy đủ (và tách sẵn cho sale nếu chưa tách); sale đọc phần của mình
+  const [snaps, setSnaps] = useState(null);
+  useEffect(() => {
+    let off = false; setSnaps(null);
+    (async () => {
+      let list;
+      if (seeAll) {
+        const all = (await getDocs(collection(db, 'receivableSnapshots'))).docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (staffList.length) for (const x of all.filter((y) => !y.split)) await splitSnapshot(x, staffList).catch(() => {});
+        const byOwner = (x) => (owner ? { ...x, rows: (x.rows || []).filter((r) => (staffForGroup(staffList, r.group, '')?.email || r.owner) === owner) } : x);
+        // trùng ngày: ưu tiên bản có ghi pháp nhân
+        const m = new Map(); all.forEach((x) => { const k = (x.entity || 'VAP') + '|' + x.asOf; if (!m.has(k) || x.entity) m.set(k, x); });
+        list = [...m.values()].map(byOwner);
+      } else {
+        list = (await getDocs(query(collection(db, 'ownerSnaps'), where('owner', '==', me)))).docs.map((d) => d.data());
+      }
+      if (!off) setSnaps(list);
+    })().catch(() => { if (!off) setSnaps([]); });
+    return () => { off = true; };
+  }, [owner, seeAll, staffList.length]);
 
   // Khách mới chốt đơn: khách có đơn (đã chốt) trong kỳ và chưa từng có đơn đã chốt trước kỳ
   const rev = useMemo(() => ords.data.filter((o) => REVENUE_STATUSES.includes(o.status) && o.date >= period.from && o.date <= period.to), [ords.data, period.from, period.to]);
@@ -79,16 +143,27 @@ export function usePeriodStats(owner, period) {
       }
     });
     return {
-      loading: acts.loading || ords.loading || pays.loading || inv.loading || newCust === null || batchIds === null,
+      loading: acts.loading || ords.loading || pays.loading || inv.loading || newCust === null || batchIds === null || snaps === null,
       error: acts.error || ords.error || pays.error || notes.error || inv.error,
       contacts: byName.size, contactTimes: acts.data.filter((a) => inPer(a.date || '')).length + dn.length,
       orders: rev.length, kg: rev.reduce((s, o) => s + orderKg(o), 0),
       newCust: newCust || [],
-      collected: pays.data.filter((p) => inPer(p.date || '')).reduce((s, p) => s + num(p.amount), 0),
+      ...(() => {
+        const payAmt = pays.data.filter((p) => inPer(p.date || '')).reduce((s, p) => s + num(p.amount), 0);
+        const pairs = snapPairs(snaps || [], period.from, period.to);
+        if (!pairs.length) return { collected: payAmt, collectedSrc: payAmt ? 'theo phiếu thu sale ghi trên app' : 'chưa đủ 2 lần nhập file công nợ để so sánh', collectedList: [] };
+        const res = pairs.map((x) => ({ ...x, ...collectedBetween(x.prev.rows, x.cur.rows) }));
+        return {
+          collected: res.reduce((t, x) => t + x.total, 0),
+          collectedSrc: 'so sánh file công nợ ' + res.map((x) => `${x.entity} ${fmtDate(x.prev.asOf)} → ${fmtDate(x.cur.asOf)}`).join('; '),
+          collectedList: res.flatMap((x) => x.list.map((y) => ({ ...y, entity: x.entity }))).sort((a, b) => b.amount - a.amount),
+          collectedPay: payAmt,
+        };
+      })(),
       late, longList: [...longM.values()].sort((a, b) => b.amount - a.amount),
       debtAsOf: ref,
     };
-  }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds]);
+  }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds, snaps]);
 }
 
 // Số liệu sale tự nhập (để trống = dùng số tự động)
@@ -102,15 +177,18 @@ const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes,
 export const autoOf = autoVal;
 const has = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 // Gộp số tự động + số tự nhập (m) + khách nợ lâu tự thêm (extra) → số liệu hiển thị
-export function mergeStats(s, m = {}, extra = [], newNames = '') {
-  const v = (k) => (has(m[k]) ? num(m[k]) : num(autoVal(s, k)));
+export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = []) {
+  // Đơn chốt chưa tạo trên app (sale tự ghi): cộng thêm vào số tự động
+  const eo = (extraOrders || []).filter((o) => String(o.name || '').trim() || num(o.tons));
+  const add = { tons: eo.reduce((t, o) => t + num(o.tons), 0), orders: eo.length, newCount: eo.filter((o) => o.isNew).length };
+  const v = (k) => (has(m[k]) ? num(m[k]) : num(autoVal(s, k)) + num(add[k]));
   const man = Object.fromEntries(MANUAL.map(([k]) => [k, has(m[k])]));
-  const names = newNames.trim() ? newNames.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : s.newCust || [];
+  const names = newNames.trim() ? newNames.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [...(s.newCust || []), ...eo.filter((o) => o.isNew && o.name).map((o) => o.name.trim())];
   const ex = (extra || []).filter((r) => r.name && String(r.name).trim()).map((r) => ({ name: r.name, entity: '', owner: '', amount: num(r.amount), invoices: num(r.invoices) || '', maxDays: num(r.days), manual: true }));
   return {
     ...s, contacts: v('contacts'), contactTimes: v('contactTimes'), kg: v('tons') * 1000, orders: v('orders'),
     newCount: v('newCount'), newCust: names, collected: v('collected'), late: { w1: v('w1'), w2: v('w2'), more: v('more') },
-    longList: [...(s.longList || []), ...ex], man,
+    longList: [...(s.longList || []), ...ex], man, extraOrders: eo,
   };
 }
 
@@ -118,10 +196,11 @@ export function mergeStats(s, m = {}, extra = [], newNames = '') {
 export const statsSnapshot = (s) => ({
   contacts: s.contacts, contactTimes: s.contactTimes, orders: s.orders, kg: s.kg, newCust: s.newCust, newCount: s.newCount ?? (s.newCust || []).length, collected: s.collected,
   late: s.late, longList: (s.longList || []).slice(0, 60), debtAsOf: s.debtAsOf, man: s.man || {},
+  collectedSrc: s.collectedSrc || '', collectedList: (s.collectedList || []).slice(0, 40), collectedPay: s.collectedPay ?? null, extraOrders: s.extraOrders || [],
 });
 
 // Bảng báo cáo (dùng làm hình gửi Zalo)
-export function ReportCard({ title, who, s, note, showOwner, staffName }) {
+export function ReportCard({ title, who, s, note, showOwner, staffName, extras = [] }) {
   const cell = { border: '1px solid #cfd6e4', padding: '6px 10px' };
   const numCell = { ...cell, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 600 };
   const lateTotal = num(s.late?.w1) + num(s.late?.w2) + num(s.late?.more);
@@ -134,9 +213,9 @@ export function ReportCard({ title, who, s, note, showOwner, staffName }) {
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
         <tbody>
           <tr><td style={cell}>Tổng số khách đã liên hệ</td><td style={numCell}>{num(s.contacts).toLocaleString('en-US')} khách<M k="contacts" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.contactTimes).toLocaleString('en-US')} lượt)</span></td></tr>
-          <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" /></td></tr>
+          <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" />{(s.extraOrders || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#8a5a00', whiteSpace: 'normal' }}>gồm {s.extraOrders.length} đơn sale tự ghi ✎: {s.extraOrders.map((o) => `${o.name || '?'} ${num(o.tons).toLocaleString('en-US', { maximumFractionDigits: 3 })} tấn`).join(', ')}</div> : null}</td></tr>
           <tr><td style={cell}>Số khách mới chốt đơn</td><td style={numCell}>{nc}<M k="newCount" />{(s.newCust || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475', whiteSpace: 'normal' }}>{s.newCust.join(', ')}</div> : null}</td></tr>
-          <tr><td style={cell}>Tổng số tiền đã thu nợ</td><td style={{ ...numCell, color: '#1b7a3a' }}>{money(s.collected)} đ<M k="collected" /></td></tr>
+          <tr><td style={cell}>Tổng số tiền đã thu nợ</td><td style={{ ...numCell, color: '#1b7a3a' }}>{money(s.collected)} đ<M k="collected" />{s.collectedSrc && !s.man?.collected ? <div style={{ fontWeight: 400, fontSize: 11, color: '#5b6475', whiteSpace: 'normal' }}>({s.collectedSrc})</div> : null}</td></tr>
           <tr><td style={{ ...cell, background: '#f4f6fa' }} colSpan={2}><b>Nợ quá hạn chưa thu</b> <span style={{ color: '#5b6475', fontSize: 12 }}>(theo công nợ hóa đơn đến {fmtDate(s.debtAsOf)})</span></td></tr>
           <tr><td style={cell}>· Quá hạn đến 1 tuần (1–7 ngày)</td><td style={numCell}>{money(s.late?.w1)} đ<M k="w1" /></td></tr>
           <tr><td style={cell}>· Quá hạn 2 tuần (8–14 ngày)</td><td style={{ ...numCell, color: '#b26a00' }}>{money(s.late?.w2)} đ<M k="w2" /></td></tr>
@@ -153,7 +232,15 @@ export function ReportCard({ title, who, s, note, showOwner, staffName }) {
           ))}</tbody>
         </table>
       )}
-      {Object.values(s.man || {}).some(Boolean) || (s.longList || []).some((r) => r.manual) ? <div style={{ fontSize: 12, color: '#8a5a00', marginTop: 6 }}>✎ = số liệu sale tự nhập</div> : null}
+      {extras.filter((x) => x.label && String(x.value ?? '').trim()).length > 0 && (
+        <>
+          <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Thông tin thêm</div>
+          <table style={{ borderCollapse: 'collapse', width: '100%' }}><tbody>
+            {extras.filter((x) => x.label && String(x.value ?? '').trim()).map((x, i) => <tr key={i}><td style={{ ...cell, width: '45%' }}>{x.label}</td><td style={{ ...cell, whiteSpace: 'pre-wrap' }}>{x.value}</td></tr>)}
+          </tbody></table>
+        </>
+      )}
+      {Object.values(s.man || {}).some(Boolean) || (s.longList || []).some((r) => r.manual) || (s.extraOrders || []).length ? <div style={{ fontSize: 12, color: '#8a5a00', marginTop: 6 }}>✎ = số liệu sale tự nhập</div> : null}
       <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Ghi chú từ Sale</div>
       <div style={{ whiteSpace: 'pre-wrap', border: '1px solid #e3e8f0', borderRadius: 6, padding: 8, minHeight: 36, background: '#fafbfd' }}>{note || <span style={{ color: '#8a93a6' }}>(chưa có ghi chú)</span>}</div>
     </div>

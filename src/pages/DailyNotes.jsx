@@ -73,6 +73,9 @@ export default function DailyNotes() {
 }
 
 const ALL = 'ALL';
+// Nhớ tên các mục sale tự thêm để kỳ sau tự hiện lại
+const lastLabels = (who) => { try { return JSON.parse(localStorage.getItem('rep.labels.' + who) || '[]'); } catch { return []; } };
+const saveLabels = (who, l) => { try { localStorage.setItem('rep.labels.' + who, JSON.stringify([...new Set(l)])); } catch { /* bỏ qua */ } };
 const whoName = (e, staffName) => (e === ALL ? 'Toàn công ty' : staffName(e) || e);
 
 function WriteNote() {
@@ -83,7 +86,7 @@ function WriteNote() {
   const [key, setKey] = useState(options[0].key);
   const period = options.find((p) => p.key === key) || options[0];
   const [who, setWho] = useState(email); // quản trị xem được báo cáo của từng sale hoặc toàn công ty
-  const [f, setF] = useState({ summary: '', custom: {}, manual: {}, extraLong: [], newNames: '' });
+  const [f, setF] = useState({ summary: '', custom: {}, manual: {}, extraLong: [], newNames: '', extraOrders: [], extras: [] });
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
@@ -99,12 +102,17 @@ function WriteNote() {
       setSaved(!!d.period);
       // báo cáo cũ (3 ô) gộp vào ghi chú
       const old = [d.summary, d.issues && 'Khó khăn / Đề xuất: ' + d.issues, d.plan && 'Kế hoạch kỳ tới: ' + d.plan].filter(Boolean).join('\n');
-      setF({ summary: d.note ?? old, custom: d.custom || {}, manual: d.manual || {}, extraLong: d.extraLong || [], newNames: d.newNames || '' });
+      setF({ summary: d.note ?? old, custom: d.custom || {}, manual: d.manual || {}, extraLong: d.extraLong || [], newNames: d.newNames || '', extraOrders: d.extraOrders || [],
+        extras: d.extras || (d.period ? [] : lastLabels(who).map((label) => ({ label, value: '' }))) });
     }).catch((e) => setErr(e.message));
   }, [id]);
 
   const auto = usePeriodStats(who === ALL ? '' : who, period);
-  const stats = useMemo(() => mergeStats(auto, f.manual, f.extraLong, f.newNames), [auto, f.manual, f.extraLong, f.newNames]);
+  const stats = useMemo(() => mergeStats(auto, f.manual, f.extraLong, f.newNames, f.extraOrders), [auto, f.manual, f.extraLong, f.newNames, f.extraOrders]);
+  const setO = (i, p) => setF((o) => ({ ...o, extraOrders: o.extraOrders.map((r, j) => (j === i ? { ...r, ...p } : r)) }));
+  const setE = (i, p) => setF((o) => ({ ...o, extras: o.extras.map((r, j) => (j === i ? { ...r, ...p } : r)) }));
+  // Thông tin thêm hiển thị trên bảng: trường do quản trị thêm (cố định) + mục sale tự thêm
+  const extrasView = [...fields.map((x) => ({ label: x.label, value: customValue(x, f.custom?.[x.key]) })), ...f.extras];
   const setM = (k, v) => setF((o) => ({ ...o, manual: { ...o.manual, [k]: v } }));
   const setX = (i, p) => setF((o) => ({ ...o, extraLong: o.extraLong.map((r, j) => (j === i ? { ...r, ...p } : r)) }));
   const unit = type === 'week' ? 'tuần' : 'tháng';
@@ -117,11 +125,12 @@ function WriteNote() {
     if (auto.loading) return setErr('Đang tải số liệu, đợi vài giây rồi lưu lại');
     try {
       await setDoc(doc(db, 'dailyNotes', id), {
-        note: f.summary, summary: f.summary, custom: f.custom, manual: f.manual, extraLong: f.extraLong, newNames: f.newNames, stats: statsSnapshot(stats),
+        note: f.summary, summary: f.summary, custom: f.custom, manual: f.manual, extraLong: f.extraLong, newNames: f.newNames, extraOrders: f.extraOrders, extras: f.extras, extrasView, stats: statsSnapshot(stats),
         date: period.key, period: period.type, periodFrom: period.from, periodTo: period.to, periodLabel: period.label,
         submittedDate: today(), ownerEmail: who, ownerName: who === ALL ? 'Toàn công ty' : profile.name, updatedAt: serverTimestamp(),
       }, { merge: true });
       setSaved(true);
+      saveLabels(who, f.extras.map((x) => x.label).filter(Boolean));
       setMsg(`Đã lưu ${TYPE_NAME[period.type].toLowerCase()} – ${period.label}`);
     } catch (e2) { setErr(e2.message); }
   };
@@ -150,7 +159,7 @@ function WriteNote() {
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
           <div ref={card} style={{ display: 'inline-block' }}>
-            <ReportCard title={title} who={`${whoLabel} · ${fmtDate(period.from)} – ${fmtDate(period.to)}`} s={stats} note={f.summary} showOwner={who === ALL} staffName={staffName} />
+            <ReportCard title={title} who={`${whoLabel} · ${fmtDate(period.from)} – ${fmtDate(period.to)}`} s={stats} note={f.summary} showOwner={who === ALL} staffName={staffName} extras={extrasView} />
           </div>
           <div style={{ marginTop: 8 }}><CopyImageButton target={card} fileName={`BaoCao_${period.key}_${whoName(who, staffName)}`} /></div>
           {auto.loading && <p className="small">Đang tải số liệu…</p>}
@@ -170,7 +179,20 @@ function WriteNote() {
                 </Field>
               );
             })}
-            <Field label="Tên khách mới chốt đơn" full>
+            <Field label="Đơn đã chốt nhưng chưa tạo trên app (cộng thêm vào số tự động)" full>
+              <div>
+                {f.extraOrders.map((r, i) => (
+                  <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
+                    <input disabled={!mine} placeholder="Tên khách" value={r.name || ''} onChange={(e) => setO(i, { name: e.target.value })} style={{ flex: 2 }} />
+                    <input disabled={!mine} inputMode="decimal" placeholder="Số tấn" value={r.tons ?? ''} onChange={(e) => setO(i, { tons: e.target.value.replace(/,/g, '.').replace(/[^\d.]/g, '') })} style={{ width: 90 }} />
+                    <label className="nowrap small"><input type="checkbox" disabled={!mine} checked={!!r.isNew} onChange={(e) => setO(i, { isNew: e.target.checked })} /> Khách mới</label>
+                    {mine && <button type="button" className="btn sm" onClick={() => setF((o) => ({ ...o, extraOrders: o.extraOrders.filter((_, j) => j !== i) }))}>✕</button>}
+                  </div>
+                ))}
+                {mine && <button type="button" className="btn sm" onClick={() => setF((o) => ({ ...o, extraOrders: [...o.extraOrders, { name: '', tons: '', isNew: false }] }))}>+ Thêm đơn chốt</button>}
+              </div>
+            </Field>
+            <Field label="Tên khách mới chốt đơn (nếu muốn ghi lại toàn bộ)" full>
               <input disabled={!mine} value={f.newNames} onChange={(e) => setF({ ...f, newNames: e.target.value })} placeholder={(auto.newCust || []).length ? `Tự động: ${auto.newCust.join(', ')}` : 'Ghi tên khách, cách nhau dấu phẩy'} />
             </Field>
             <Field label="Bổ sung khách nợ lâu > 14 ngày (app chưa có)" full>
@@ -184,6 +206,18 @@ function WriteNote() {
                   </div>
                 ))}
                 {mine && <button type="button" className="btn sm" onClick={() => setF((o) => ({ ...o, extraLong: [...o.extraLong, { name: '', amount: '', days: '' }] }))}>+ Thêm khách</button>}
+              </div>
+            </Field>
+            <Field label="Mục thêm của sale (tự đặt tên mục, lần sau tự hiện lại)" full>
+              <div>
+                {f.extras.map((r, i) => (
+                  <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                    <input disabled={!mine} placeholder="Tên mục (VD: Số mẫu đã gửi)" value={r.label || ''} onChange={(e) => setE(i, { label: e.target.value })} style={{ flex: 1 }} />
+                    <input disabled={!mine} placeholder="Nội dung / số liệu" value={r.value || ''} onChange={(e) => setE(i, { value: e.target.value })} style={{ flex: 1.4 }} />
+                    {mine && <button type="button" className="btn sm" onClick={() => setF((o) => ({ ...o, extras: o.extras.filter((_, j) => j !== i) }))}>✕</button>}
+                  </div>
+                ))}
+                {mine && <button type="button" className="btn sm" onClick={() => setF((o) => ({ ...o, extras: [...o.extras, { label: '', value: '' }] }))}>+ Thêm mục</button>}
               </div>
             </Field>
             <Field label="Ghi chú từ Sale" full>
@@ -210,7 +244,7 @@ function SavedReport({ n }) {
   return (
     <div style={{ marginTop: 8 }}>
       <div ref={ref} style={{ display: 'inline-block' }}>
-        <ReportCard title={`${(TYPE_NAME[n.period] || 'Báo cáo').toUpperCase()} – ${noteLabel(n)}`} who={`${who} · ${fmtDate(n.periodFrom)} – ${fmtDate(n.periodTo)}`} s={n.stats} note={n.note ?? n.summary} showOwner={n.ownerEmail === ALL} staffName={staffName} />
+        <ReportCard title={`${(TYPE_NAME[n.period] || 'Báo cáo').toUpperCase()} – ${noteLabel(n)}`} who={`${who} · ${fmtDate(n.periodFrom)} – ${fmtDate(n.periodTo)}`} s={n.stats} note={n.note ?? n.summary} showOwner={n.ownerEmail === ALL} staffName={staffName} extras={n.extrasView || []} />
       </div>
       <div style={{ marginTop: 6 }}><CopyImageButton target={ref} fileName={`BaoCao_${n.date}_${staffName(n.ownerEmail) || n.ownerEmail}`} /></div>
     </div>
@@ -252,6 +286,7 @@ function NoteList() {
       'Khách mới chốt đơn': n.stats ? (n.stats.newCount ?? (n.stats.newCust || []).length) : '', 'Tên khách mới': (n.stats?.newCust || []).join(', '), 'Đã thu nợ': n.stats?.collected ?? '',
       'Quá hạn ≤7 ngày': n.stats?.late?.w1 ?? '', 'Quá hạn 8-14 ngày': n.stats?.late?.w2 ?? '', 'Quá hạn >14 ngày': n.stats?.late?.more ?? '',
       'Khách nợ >14 ngày': (n.stats?.longList || []).map((r) => `${r.name} (${Math.round(r.amount).toLocaleString('en-US')})`).join('; '),
+      'Nguồn số thu nợ': n.stats?.collectedSrc || '', 'Thông tin thêm': (n.extrasView || []).filter((x) => x.label && x.value).map((x) => `${x.label}: ${x.value}`).join('; '),
       'Ghi chú từ Sale': n.note ?? n.summary, 'Khó khăn/Đề xuất': n.issues, 'Kế hoạch kỳ tới': n.plan,
       ...Object.fromEntries(fields.map((f) => [f.label, customValue(f, n.custom?.[f.key])])),
     })),

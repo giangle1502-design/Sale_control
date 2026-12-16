@@ -45,11 +45,29 @@ export const snapRow = (r) => ({
   k: r.customerCode ? 'c:' + norm(r.customerCode) : 'n:' + norm(r.customerName),
   code: r.customerCode || '', name: r.customerName || '', group: r.saleGroup || '', owner: r.ownerEmail || '',
   amount: num(r.amount), overdue: num(r.overdue), notDue: num(r.notDue), aging: (r.aging || []).map(num),
+  ...(r.inv ? { inv: r.inv } : {}), // từng hóa đơn còn nợ { n: số HĐ, r: còn phải thu } — để tính tiền đã thu chính xác
 });
 export const snapId = (entity, asOf) => `${entity}_${asOf}`;
-export const saveSnapshot = (entity, asOf, buckets, rows) => setDoc(doc(db, 'receivableSnapshots', snapId(entity, asOf)), {
-  entity, asOf, buckets, rows: rows.map(snapRow), savedAt: serverTimestamp(),
-});
+export async function saveSnapshot(entity, asOf, buckets, rows, staffList = []) {
+  const snap = { entity, asOf, buckets, rows: rows.map(snapRow) };
+  await setDoc(doc(db, 'receivableSnapshots', snapId(entity, asOf)), { ...snap, savedAt: serverTimestamp() });
+  await splitSnapshot(snap, staffList);
+}
+// Tách bản chụp theo từng sale (ownerSnaps) để sale tự xem được số tiền thu nợ của mình trong báo cáo tuần/tháng
+export async function splitSnapshot(snap, staffList = []) {
+  const id = snapId(snap.entity || 'VAP', snap.asOf);
+  const by = new Map();
+  (snap.rows || []).forEach((r) => {
+    const o = staffForGroup(staffList, r.group, '')?.email || r.owner || '';
+    if (!o) return;
+    if (!by.has(o)) by.set(o, []);
+    by.get(o).push(r);
+  });
+  const b = writeBatch(db);
+  by.forEach((rows, owner) => b.set(doc(db, 'ownerSnaps', `${id}_${owner}`), { snapId: id, entity: snap.entity || 'VAP', asOf: snap.asOf, owner, rows }));
+  b.set(doc(db, 'receivableSnapshots', id), { split: [...by.keys()] }, { merge: true });
+  await b.commit();
+}
 
 // Tìm nhân viên theo mã/tên nhóm khách hàng trong file kế toán (VD: DAUQUANGTHANG / ĐẬU QUANG THẮNG)
 export function staffForGroup(staffList, code, name) {
@@ -192,7 +210,7 @@ export default function Receivables({ staffFilter, setStaffFilter, onCollect }) 
   useEffect(() => {
     if (!seeAll || owner || isAll || !info?.buckets || !data.length || data.some((r) => r.batchId !== info.batchId)) return;
     getDoc(doc(db, 'receivableSnapshots', snapId(curEnt, asOf)))
-      .then((s) => { if (!s.exists()) return saveSnapshot(curEnt, asOf, info.buckets, data); })
+      .then((s) => { if (!s.exists()) return saveSnapshot(curEnt, asOf, info.buckets, data, staffList); })
       .catch(() => {});
   }, [seeAll, owner, batchKey, data.length, asOf, curEnt]);
 
@@ -434,7 +452,7 @@ function ImportReceivables({ metas, defaultEntity, onClose, onDone }) {
       // Mỗi pháp nhân 1 mục trong settings/receivables.entities (ghi đè cả doc để bỏ định dạng cũ chưa chia pháp nhân)
       const all = { entities: { ...metas, [entity]: meta } };
       await setDoc(doc(db, 'settings', 'receivables'), all);
-      await saveSnapshot(entity, asOf, res.buckets, withOwner);
+      await saveSnapshot(entity, asOf, res.buckets, withOwner, staffList);
       onDone({ entities: { ...metas, [entity]: { ...meta, importedAt: new Date() } } }, entity);
       if (current?.batchId) {
         setBusy('Đang dọn số liệu cũ…');
