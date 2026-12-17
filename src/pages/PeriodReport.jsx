@@ -174,7 +174,7 @@ export const MANUAL = [
   ['contacts', 'Tổng số khách đã liên hệ', 'khách'], ['contactTimes', 'Số lượt liên hệ', 'lượt'],
   ['tons', 'Số lượng hàng đã chốt đơn', 'tấn'], ['orders', 'Số đơn đã chốt', 'đơn'],
   ['newCount', 'Số khách mới chốt đơn', 'khách'], ['collected', 'Tổng tiền đã thu nợ', 'đ'],
-  ['debtTotal', 'Tổng số tiền còn nợ', 'đ'], ['w1', 'Nợ quá hạn đến 1 tuần', 'đ'], ['w2', 'Nợ quá hạn 2 tuần', 'đ'], ['more', 'Nợ quá hạn hơn 2 tuần', 'đ'],
+  ['debtTotal', 'Tổng số tiền khách còn nợ cần thu', 'đ'], ['w1', 'Nợ quá hạn đến 1 tuần', 'đ'], ['w2', 'Nợ quá hạn 2 tuần', 'đ'], ['more', 'Nợ quá hạn hơn 2 tuần', 'đ'],
 ];
 const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes, tons: num(s.kg) / 1000, orders: s.orders, newCount: (s.newCust || []).length, collected: s.collected, debtTotal: s.debtTotal, w1: s.late?.w1, w2: s.late?.w2, more: s.late?.more }[k]);
 export const autoOf = autoVal;
@@ -219,7 +219,7 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
           <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" />{(s.extraOrders || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#8a5a00', whiteSpace: 'normal' }}>gồm {s.extraOrders.length} đơn sale tự ghi ✎: {s.extraOrders.map((o) => `${o.name || '?'} ${num(o.tons).toLocaleString('en-US', { maximumFractionDigits: 3 })} tấn`).join(', ')}</div> : null}</td></tr>
           <tr><td style={cell}>Số khách mới chốt đơn</td><td style={numCell}>{nc}<M k="newCount" />{(s.newCust || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475', whiteSpace: 'normal' }}>{s.newCust.join(', ')}</div> : null}</td></tr>
           <tr><td style={cell}>Tổng số tiền đã thu nợ</td><td style={{ ...numCell, color: '#1b7a3a' }}>{money(s.collected)} đ<M k="collected" />{s.collectedSrc && !s.man?.collected ? <div style={{ fontWeight: 400, fontSize: 11, color: '#5b6475', whiteSpace: 'normal' }}>({s.collectedSrc})</div> : null}</td></tr>
-          {s.debtTotal != null && <tr><td style={{ ...cell, fontWeight: 700 }}>Tổng số tiền còn nợ</td><td style={{ ...numCell, fontSize: 15 }}>{money(s.debtTotal)} đ<M k="debtTotal" /><div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475' }}>trong đó chưa đến hạn {money(Math.max(0, num(s.debtTotal) - lateTotal))} đ · quá hạn {money(lateTotal)} đ</div></td></tr>}
+          {s.debtTotal != null && <tr><td style={{ ...cell, fontWeight: 700 }}>Tổng số tiền khách còn nợ cần thu</td><td style={{ ...numCell, fontSize: 15 }}>{money(s.debtTotal)} đ<M k="debtTotal" /><div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475' }}>trong đó chưa đến hạn {money(Math.max(0, num(s.debtTotal) - lateTotal))} đ · quá hạn {money(lateTotal)} đ</div></td></tr>}
           <tr><td style={{ ...cell, background: '#f4f6fa' }} colSpan={2}><b>Nợ quá hạn chưa thu</b> <span style={{ color: '#5b6475', fontSize: 12 }}>(theo công nợ hóa đơn đến {fmtDate(s.debtAsOf)})</span></td></tr>
           <tr><td style={cell}>· Quá hạn đến 1 tuần (1–7 ngày)</td><td style={numCell}>{money(s.late?.w1)} đ<M k="w1" /></td></tr>
           <tr><td style={cell}>· Quá hạn 2 tuần (8–14 ngày)</td><td style={{ ...numCell, color: '#b26a00' }}>{money(s.late?.w2)} đ<M k="w2" /></td></tr>
