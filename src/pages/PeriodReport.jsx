@@ -4,7 +4,7 @@ import { db } from '../firebase';
 import { useApp } from '../context/AppContext';
 import { useQuery } from '../lib/hooks';
 import { scopedQuery } from '../lib/data';
-import { fmtDate, norm, num, orderKg, REVENUE_STATUSES, today } from '../lib/utils';
+import { addDays, fmtDate, norm, num, orderKg, REVENUE_STATUSES, today } from '../lib/utils';
 import { splitSnapshot, staffForGroup } from './Receivables';
 
 // ============================================================================
@@ -12,6 +12,7 @@ import { splitSnapshot, staffForGroup } from './Receivables';
 // + bảng hình để copy gửi Zalo.
 // ============================================================================
 const money = (v) => Math.round(num(v)).toLocaleString('en-US');
+const dd = (d) => (d ? fmtDate(d).slice(0, 5) : '');
 const tons = (kg) => (num(kg) / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 });
 const daysLate = (due, ref) => (due && due < ref ? Math.round((Date.parse(ref) - Date.parse(due)) / 864e5) : 0);
 const custKey = (x) => (x.customerId ? 'id:' + x.customerId : 'n:' + norm(x.customerName || '').replace(/ /g, ''));
@@ -69,7 +70,7 @@ export function usePeriodStats(owner, period) {
   const acts = useQuery(() => scopedQuery('activities', scope), deps);
   const ords = useQuery(() => scopedQuery('orders', scope), deps);
   const pays = useQuery(() => scopedQuery('payments', scope), deps);
-  const notes = useQuery(() => (owner ? query(collection(db, 'debtNotes'), where('by', '==', owner)) : query(collection(db, 'debtNotes'), where('day', '>=', period.from))), deps);
+  const notes = useQuery(() => (owner ? query(collection(db, 'debtNotes'), where('by', '==', owner)) : query(collection(db, 'debtNotes'), where('day', '>=', addDays(period.from, -180)))), deps);
 
   // Công nợ theo hóa đơn (lần nhập mới nhất của từng pháp nhân)
   const [batchIds, setBatchIds] = useState(null);
@@ -140,9 +141,28 @@ export function usePeriodStats(owner, period) {
       if (!o || t > o.t) rm.set(k, { t, debt: num(n.debtAtNote), promise: (o?.promise || 0) + num(n.promiseAmount) });
       else o.promise += num(n.promiseAmount);
     });
+    // Diễn biến nhắc nợ theo khách: tổng số lần (6 tháng), trong kỳ, 2 lần gần nhất, hẹn thanh toán
+    const sq = (x) => norm(x || '').replace(/ /g, '');
+    const hist = new Map();
+    notes.data.filter((n) => (n.day || '') <= period.to).forEach((n) => {
+      const k = (n.entity || '') + '|' + sq(n.customerName);
+      if (!hist.has(k)) hist.set(k, []);
+      hist.get(k).push(n);
+    });
+    const story = (k) => {
+      const l = (hist.get(k) || []).sort((a, b) => String(b.atLocal || b.day).localeCompare(String(a.atLocal || a.day)));
+      if (!l.length) return null;
+      const p = l.find((n) => n.promiseDate);
+      return {
+        total: l.length, inP: l.filter((n) => inPer(n.day || '')).length, since: l[l.length - 1].day,
+        lines: l.slice(0, 2).map((n) => ({ d: n.day, act: (n.content || n.action || '') + (n.invoices?.length ? ` (HĐ ${n.invoices.join(', ')})` : ''), resp: n.response || '' })),
+        promiseDate: p?.promiseDate || '', promiseAmount: num(p?.promiseAmount),
+      };
+    };
     const remind = { count: rm.size, amount: [...rm.values()].reduce((t, x) => t + x.debt, 0), promise: [...rm.values()].reduce((t, x) => t + x.promise, 0) };
     const late = { w1: 0, w2: 0, more: 0 };
     let debtTotal = 0; // tổng còn nợ (cả chưa đến hạn)
+    const curDebt = new Map(); inv.data.forEach((r) => { const k = (r.entity || '') + '|' + sq(r.customerName); curDebt.set(k, (curDebt.get(k) || 0) + Math.max(0, num(r.remaining))); });
     const longM = new Map();
     inv.data.forEach((r) => {
       const rem = num(r.remaining); if (rem <= 0) return;
@@ -150,8 +170,8 @@ export function usePeriodStats(owner, period) {
       const d = daysLate(r.dueDate || r.date, ref); if (!d) return;
       if (d <= 7) late.w1 += rem; else if (d <= 14) late.w2 += rem; else {
         late.more += rem;
-        const k = (r.entity || '') + '|' + norm(r.customerName || '');
-        if (!longM.has(k)) longM.set(k, { entity: r.entity || '', name: r.customerName, owner: r.ownerEmail || '', amount: 0, invoices: 0, maxDays: 0 });
+        const k = (r.entity || '') + '|' + sq(r.customerName);
+        if (!longM.has(k)) longM.set(k, { entity: r.entity || '', name: r.customerName, owner: r.ownerEmail || '', amount: 0, invoices: 0, maxDays: 0, remind: story(k) });
         const x = longM.get(k); x.amount += rem; x.invoices += 1; x.maxDays = Math.max(x.maxDays, d);
       }
     });
@@ -174,6 +194,7 @@ export function usePeriodStats(owner, period) {
         };
       })(),
       late, longList: [...longM.values()].sort((a, b) => b.amount - a.amount),
+      remindList: [...rm.keys()].map((k) => { const n = (hist.get(k) || [])[0]; return { name: n?.customerName || '', entity: n?.entity || '', owner: n?.custOwner || n?.by || '', debt: curDebt.has(k) ? curDebt.get(k) : null, ...story(k) }; }).sort((a, b) => num(b.debt) - num(a.debt)),
       debtTotal, debtAsOf: ref, remindCount: remind.count, remindAmount: remind.amount, remindPromise: remind.promise,
     };
   }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds, snaps]);
@@ -209,7 +230,7 @@ export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = [
 // Bản tóm tắt để lưu kèm báo cáo (xem lại sau, không phụ thuộc dữ liệu đổi về sau)
 export const statsSnapshot = (s) => ({
   contacts: s.contacts, contactTimes: s.contactTimes, orders: s.orders, kg: s.kg, newCust: s.newCust, newCount: s.newCount ?? (s.newCust || []).length, collected: s.collected,
-  late: s.late, debtTotal: s.debtTotal ?? null, remindCount: s.remindCount ?? null, remindAmount: s.remindAmount ?? null, remindPromise: s.remindPromise ?? null, longList: (s.longList || []).slice(0, 60), debtAsOf: s.debtAsOf, man: s.man || {},
+  late: s.late, debtTotal: s.debtTotal ?? null, remindCount: s.remindCount ?? null, remindAmount: s.remindAmount ?? null, remindPromise: s.remindPromise ?? null, longList: (s.longList || []).slice(0, 60), remindList: (s.remindList || []).slice(0, 40), debtAsOf: s.debtAsOf, man: s.man || {},
   collectedSrc: s.collectedSrc || '', collectedList: (s.collectedList || []).slice(0, 40), collectedPay: s.collectedPay ?? null, extraOrders: s.extraOrders || [],
 });
 
@@ -242,11 +263,34 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
       <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Khách hàng nợ lâu &gt; 14 ngày ({(s.longList || []).length})</div>
       {!(s.longList || []).length ? <div style={{ color: '#5b6475' }}>Không có.</div> : (
         <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
-          <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th>{showOwner && <th style={cell}>Sale</th>}<th style={cell}>Số HĐ</th><th style={cell}>Quá hạn lâu nhất</th><th style={cell}>Số tiền quá hạn</th></tr></thead>
+          <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th>{showOwner && <th style={cell}>Sale</th>}<th style={cell}>Số HĐ</th><th style={cell}>Quá hạn lâu nhất</th><th style={cell}>Số tiền quá hạn</th><th style={cell}>Nhắc nợ</th></tr></thead>
           <tbody>{s.longList.map((r, i) => (
-            <tr key={i}><td style={{ ...cell, textAlign: 'center' }}>{i + 1}</td><td style={cell}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {COMPANY[r.entity] || r.entity}</span>}</td>{showOwner && <td style={cell}>{r.owner ? staffName(r.owner) : ''}</td>}<td style={{ ...cell, textAlign: 'center' }}>{r.invoices}{r.manual && <span title="Sale tự thêm" style={{ color: '#8a5a00' }}> ✎</span>}</td><td style={{ ...cell, textAlign: 'center', color: '#c62828' }}>{r.maxDays ? `${r.maxDays} ngày` : ''}</td><td style={numCell}>{money(r.amount)}</td></tr>
+            <tr key={i}><td style={{ ...cell, textAlign: 'center' }}>{i + 1}</td><td style={cell}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {COMPANY[r.entity] || r.entity}</span>}</td>{showOwner && <td style={cell}>{r.owner ? staffName(r.owner) : ''}</td>}<td style={{ ...cell, textAlign: 'center' }}>{r.invoices}{r.manual && <span title="Sale tự thêm" style={{ color: '#8a5a00' }}> ✎</span>}</td><td style={{ ...cell, textAlign: 'center', color: '#c62828' }}>{r.maxDays ? `${r.maxDays} ngày` : ''}</td><td style={numCell}>{money(r.amount)}</td><td style={{ ...cell, fontSize: 12, whiteSpace: 'nowrap' }}>{r.remind ? <>{r.remind.total} lần · gần nhất {dd(r.remind.lines[0]?.d)}</> : r.manual ? '' : <span style={{ color: '#c62828', fontWeight: 600 }}>Chưa nhắc</span>}</td></tr>
           ))}</tbody>
         </table>
+      )}
+      {(s.remindList || []).length > 0 && (
+        <>
+          <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Diễn biến nhắc nợ theo khách ({s.remindList.length})</div>
+          <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
+            <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th><th style={cell}>Còn nợ</th><th style={{ ...cell, textAlign: 'left' }}>Diễn biến</th><th style={cell}>Hẹn TT</th></tr></thead>
+            <tbody>{s.remindList.map((r, i) => {
+              const pl = r.promiseDate && r.promiseDate < (s.debtAsOf || '') && num(r.debt) > 0;
+              return (
+                <tr key={i}>
+                  <td style={{ ...cell, textAlign: 'center', verticalAlign: 'top' }}>{i + 1}</td>
+                  <td style={{ ...cell, verticalAlign: 'top' }}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {r.entity}</span>}{showOwner && r.owner && <div style={{ color: '#5b6475', fontSize: 12 }}>{staffName(r.owner)}</div>}</td>
+                  <td style={{ ...numCell, verticalAlign: 'top' }}>{r.debt == null ? '' : money(r.debt)}</td>
+                  <td style={{ ...cell, verticalAlign: 'top' }}>
+                    <div style={{ fontWeight: 600 }}>Nhắc {r.total} lần <span style={{ fontWeight: 400, color: '#5b6475' }}>· kỳ này {r.inP} · từ {dd(r.since)}</span></div>
+                    {(r.lines || []).map((l, j) => <div key={j}><b>{dd(l.d)}</b> {l.act}{l.resp && <> → <i>KH: {l.resp}</i></>}</div>)}
+                  </td>
+                  <td style={{ ...cell, verticalAlign: 'top', whiteSpace: 'nowrap', color: pl ? '#c62828' : undefined }}>{r.promiseDate ? <>{fmtDate(r.promiseDate)}{pl && ' ⚠'}{r.promiseAmount > 0 && <div style={{ fontSize: 12 }}>{money(r.promiseAmount)}</div>}</> : ''}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </>
       )}
       {extras.filter((x) => x.label && String(x.value ?? '').trim()).length > 0 && (
         <>
