@@ -234,6 +234,19 @@ export const statsSnapshot = (s) => ({
   collectedSrc: s.collectedSrc || '', collectedList: (s.collectedList || []).slice(0, 40), collectedPay: s.collectedPay ?? null, extraOrders: s.extraOrders || [],
 });
 
+// Ô diễn biến nhắc nợ của 1 khách (dùng trong cả 2 bảng)
+function StoryCell({ r, asOf }) {
+  if (!r) return <span style={{ color: '#c62828', fontWeight: 600 }}>Chưa nhắc nợ</span>;
+  const pl = r.promiseDate && r.promiseDate < (asOf || '') ;
+  return (
+    <div>
+      <div style={{ fontWeight: 600 }}>Nhắc {r.total} lần <span style={{ fontWeight: 400, color: '#5b6475' }}>· kỳ này {r.inP} · từ {dd(r.since)}</span></div>
+      {(r.lines || []).map((l, j) => <div key={j}><b>{dd(l.d)}</b> {l.act}{l.resp && <> → <i>KH: {l.resp}</i></>}</div>)}
+      {r.promiseDate && <div style={{ color: pl ? '#c62828' : '#1d2433' }}>Hẹn TT: <b>{fmtDate(r.promiseDate)}</b>{r.promiseAmount > 0 && ` – ${money(r.promiseAmount)}`}{pl && ' ⚠ quá hẹn'}</div>}
+    </div>
+  );
+}
+
 // Bảng báo cáo (dùng làm hình gửi Zalo)
 export function ReportCard({ title, who, s, note, showOwner, staffName, extras = [] }) {
   const cell = { border: '1px solid #cfd6e4', padding: '6px 10px' };
@@ -241,8 +254,10 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
   const lateTotal = num(s.late?.w1) + num(s.late?.w2) + num(s.late?.more);
   const M = ({ k }) => (s.man?.[k] ? <span title="Sale tự nhập" style={{ color: '#8a5a00', fontWeight: 400 }}> ✎</span> : null);
   const nc = s.newCount ?? (s.newCust || []).length;
+  const longKeys = new Set((s.longList || []).map((r) => (r.entity || '') + '|' + norm(r.name || '').replace(/ /g, '')));
+  const otherRemind = (s.remindList || []).filter((r) => !longKeys.has((r.entity || '') + '|' + norm(r.name || '').replace(/ /g, '')));
   return (
-    <div style={{ background: '#fff', color: '#1d2433', padding: 18, width: 720, maxWidth: '100%', fontFamily: 'Inter, Arial, sans-serif', fontSize: 14, border: '1px solid #e3e8f0', borderRadius: 8 }}>
+    <div style={{ background: '#fff', color: '#1d2433', padding: 18, width: 860, maxWidth: '100%', fontFamily: 'Inter, Arial, sans-serif', fontSize: 14, border: '1px solid #e3e8f0', borderRadius: 8 }}>
       <div style={{ fontSize: 18, fontWeight: 700, color: '#14213d' }}>{title}</div>
       <div style={{ color: '#5b6475', marginBottom: 10 }}>{who}</div>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
@@ -263,29 +278,24 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
       <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Khách hàng nợ lâu &gt; 14 ngày ({(s.longList || []).length})</div>
       {!(s.longList || []).length ? <div style={{ color: '#5b6475' }}>Không có.</div> : (
         <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
-          <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th>{showOwner && <th style={cell}>Sale</th>}<th style={cell}>Số HĐ</th><th style={cell}>Quá hạn lâu nhất</th><th style={cell}>Số tiền quá hạn</th><th style={cell}>Nhắc nợ</th></tr></thead>
+          <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th>{showOwner && <th style={cell}>Sale</th>}<th style={cell}>Số HĐ</th><th style={cell}>Quá hạn lâu nhất</th><th style={cell}>Số tiền quá hạn</th><th style={{ ...cell, textAlign: 'left' }}>Diễn biến nhắc nợ</th></tr></thead>
           <tbody>{s.longList.map((r, i) => (
-            <tr key={i}><td style={{ ...cell, textAlign: 'center' }}>{i + 1}</td><td style={cell}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {COMPANY[r.entity] || r.entity}</span>}</td>{showOwner && <td style={cell}>{r.owner ? staffName(r.owner) : ''}</td>}<td style={{ ...cell, textAlign: 'center' }}>{r.invoices}{r.manual && <span title="Sale tự thêm" style={{ color: '#8a5a00' }}> ✎</span>}</td><td style={{ ...cell, textAlign: 'center', color: '#c62828' }}>{r.maxDays ? `${r.maxDays} ngày` : ''}</td><td style={numCell}>{money(r.amount)}</td><td style={{ ...cell, fontSize: 12, whiteSpace: 'nowrap' }}>{r.remind ? <>{r.remind.total} lần · gần nhất {dd(r.remind.lines[0]?.d)}</> : r.manual ? '' : <span style={{ color: '#c62828', fontWeight: 600 }}>Chưa nhắc</span>}</td></tr>
+            <tr key={i}><td style={{ ...cell, textAlign: 'center' }}>{i + 1}</td><td style={cell}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {COMPANY[r.entity] || r.entity}</span>}</td>{showOwner && <td style={cell}>{r.owner ? staffName(r.owner) : ''}</td>}<td style={{ ...cell, textAlign: 'center' }}>{r.invoices}{r.manual && <span title="Sale tự thêm" style={{ color: '#8a5a00' }}> ✎</span>}</td><td style={{ ...cell, textAlign: 'center', color: '#c62828' }}>{r.maxDays ? `${r.maxDays} ngày` : ''}</td><td style={numCell}>{money(r.amount)}</td><td style={{ ...cell, fontSize: 12, minWidth: 230 }}>{r.manual && !r.remind ? '' : <StoryCell r={r.remind} asOf={s.debtAsOf} />}</td></tr>
           ))}</tbody>
         </table>
       )}
-      {(s.remindList || []).length > 0 && (
+      {otherRemind.length > 0 && (
         <>
-          <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Diễn biến nhắc nợ theo khách ({s.remindList.length})</div>
+          <div style={{ fontWeight: 700, margin: '14px 0 6px' }}>Khách khác đã nhắc nợ trong kỳ ({otherRemind.length})</div>
           <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
-            <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th><th style={cell}>Còn nợ</th><th style={{ ...cell, textAlign: 'left' }}>Diễn biến</th><th style={cell}>Hẹn TT</th></tr></thead>
-            <tbody>{s.remindList.map((r, i) => {
-              const pl = r.promiseDate && r.promiseDate < (s.debtAsOf || '') && num(r.debt) > 0;
+            <thead><tr style={{ background: '#eef2f8' }}><th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Khách hàng</th><th style={cell}>Còn nợ</th><th style={{ ...cell, textAlign: 'left' }}>Diễn biến nhắc nợ</th></tr></thead>
+            <tbody>{otherRemind.map((r, i) => {
               return (
                 <tr key={i}>
                   <td style={{ ...cell, textAlign: 'center', verticalAlign: 'top' }}>{i + 1}</td>
                   <td style={{ ...cell, verticalAlign: 'top' }}>{r.name}{r.entity && <span style={{ color: '#5b6475', fontSize: 12 }}> · {r.entity}</span>}{showOwner && r.owner && <div style={{ color: '#5b6475', fontSize: 12 }}>{staffName(r.owner)}</div>}</td>
                   <td style={{ ...numCell, verticalAlign: 'top' }}>{r.debt == null ? '' : money(r.debt)}</td>
-                  <td style={{ ...cell, verticalAlign: 'top' }}>
-                    <div style={{ fontWeight: 600 }}>Nhắc {r.total} lần <span style={{ fontWeight: 400, color: '#5b6475' }}>· kỳ này {r.inP} · từ {dd(r.since)}</span></div>
-                    {(r.lines || []).map((l, j) => <div key={j}><b>{dd(l.d)}</b> {l.act}{l.resp && <> → <i>KH: {l.resp}</i></>}</div>)}
-                  </td>
-                  <td style={{ ...cell, verticalAlign: 'top', whiteSpace: 'nowrap', color: pl ? '#c62828' : undefined }}>{r.promiseDate ? <>{fmtDate(r.promiseDate)}{pl && ' ⚠'}{r.promiseAmount > 0 && <div style={{ fontSize: 12 }}>{money(r.promiseAmount)}</div>}</> : ''}</td>
+                  <td style={{ ...cell, verticalAlign: 'top', fontSize: 12 }}><StoryCell r={r} asOf={s.debtAsOf} /></td>
                 </tr>
               );
             })}</tbody>
