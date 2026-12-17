@@ -6,6 +6,7 @@ import { useQuery } from '../lib/hooks';
 import { addDays, fmtDate, norm, num, today } from '../lib/utils';
 import AddFieldButton from '../components/AddFieldButton';
 import ColumnTable from '../components/ColumnTable';
+import DebtProgress, { toNoteCustomer } from './DebtProgress';
 import { confirmDelete, CustomFieldInputs, customValue, Empty, ErrorBox, Field, FilterBar, Modal, Stat, useRange } from '../components/ui';
 
 // ============================================================================
@@ -223,8 +224,11 @@ export default function DebtNoteReport({ staffFilter }) {
   useEffect(() => setStaff(staffFilter || ''), [staffFilter]);
   const fields = config.customFields.debtNotes || [];
   const [edit, setEdit] = useState(null);
+  const [view, setView] = useState('cust'); // cust = theo khách hàng, notes = theo lần ghi nhận
+  const [openCust, setOpenCust] = useState(null);
+  // lấy thêm 6 tháng trước kỳ để đếm tổng số lần nhắc của từng khách
   const { data, loading, error } = useQuery(
-    () => (all ? query(collection(db, 'debtNotes'), where('day', '>=', range.from)) : query(collection(db, 'debtNotes'), where('by', '==', email))),
+    () => (all ? query(collection(db, 'debtNotes'), where('day', '>=', addDays(range.from, -180))) : query(collection(db, 'debtNotes'), where('by', '==', email))),
     [all, email, range.from]
   );
   const rows = useMemo(() => data.filter((n) => n.day >= range.from && n.day <= range.to && (!staff || n.by === staff)).sort((a, b) => (atOf(b) || 0) - (atOf(a) || 0)), [data, range, staff]);
@@ -267,7 +271,12 @@ export default function DebtNoteReport({ staffFilter }) {
         <Stat label="Có phản hồi của khách" value={rows.filter((n) => n.response).length.toLocaleString('en-US')} tone="green" />
         <Stat label="Tiền khách hẹn trả" value={money(promised)} tone="amber" />
       </div>
-      {loading ? <p className="small">Đang tải…</p> : !rows.length ? <Empty text="Chưa có ghi nhận trong khoảng ngày này" /> : (
+      <div className="presets" style={{ margin: '4px 0 10px' }}>
+        <button className={'chip' + (view === 'cust' ? ' on' : '')} onClick={() => setView('cust')}>👥 Theo khách hàng</button>
+        <button className={'chip' + (view === 'notes' ? ' on' : '')} onClick={() => setView('notes')}>🗒 Theo lần ghi nhận</button>
+      </div>
+      {view === 'cust' ? (loading ? <p className="small">Đang tải…</p> : <DebtProgress notes={data} range={range} staff={staff} onOpen={setOpenCust} />)
+        : loading ? <p className="small">Đang tải…</p> : !rows.length ? <Empty text="Chưa có ghi nhận trong khoảng ngày này" /> : (
         <>
           <h3 className="section-title">Tổng hợp theo sale, theo ngày</h3>
           <div className="table-wrap" style={{ marginBottom: 14 }}><table className="ct-grid">
@@ -280,6 +289,7 @@ export default function DebtNoteReport({ staffFilter }) {
         </>
       )}
       {edit && <EditNoteModal n={edit} onClose={() => setEdit(null)} />}
+      {openCust && <NoteModal c={toNoteCustomer(openCust)} notes={data.filter((n) => (n.entity || '') + '|' + (n.customerKey || '') === openCust.key)} onClose={() => setOpenCust(null)} />}
     </>
   );
 }

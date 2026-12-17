@@ -26,7 +26,7 @@ function test(val, op, q) {
   return true;
 }
 
-export default function ColumnTable({ id, columns, rows, exportName, empty, rowKey, actions, noExport }) {
+export default function ColumnTable({ id, columns, rows, exportName, empty, rowKey, actions, noExport, defaultHidden = [], extraButtons }) {
   const { email, isAdmin } = useApp();
   const lsKey = `ct.${id}.${email}`;
   const [def, setDef] = useState(null);
@@ -36,7 +36,7 @@ export default function ColumnTable({ id, columns, rows, exportName, empty, rowK
   useEffect(() => onSnapshot(doc(db, 'settings', 'tableCols'), (s) => setDef(s.data()?.[id] || null), () => {}), [id]);
 
   const all = columns.map((c) => c.k);
-  const base = cfg || def || { order: all, hidden: [] };
+  const base = cfg || def || { order: all, hidden: defaultHidden };
   const order = [...base.order.filter((k) => all.includes(k)), ...all.filter((k) => !base.order.includes(k))];
   const shown = order.filter((k) => !(base.hidden || []).includes(k)).map((k) => columns.find((c) => c.k === k));
 
@@ -49,6 +49,7 @@ export default function ColumnTable({ id, columns, rows, exportName, empty, rowK
         <button className="btn sm" onClick={() => setPick(true)}>☰ Chọn / sắp xếp cột</button>
         <button className="btn sm" onClick={() => setConds([...conds, { k: shown[0]?.k || '', op: 'has', q: '' }])}>🔎 + Điều kiện lọc</button>
         {!noExport && <button className="btn sm" onClick={doExport} disabled={!list.length}>⬇ Excel</button>}
+        {extraButtons && extraButtons(list, shown)}
         <span className="small">{list.length.toLocaleString('en-US')} dòng</span>
       </div>
       {conds.map((c, i) => {
