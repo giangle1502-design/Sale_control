@@ -296,7 +296,7 @@ function NoteList() {
     'Báo cáo': rows.map((n) => ({
       Loại: TYPE_NAME[n.period] || 'Báo cáo ngày', Kỳ: noteLabel(n), 'Nhân viên': staffName(n.ownerEmail), 'Ngày nộp': fmtDate(n.submittedDate),
       'Khách đã liên hệ': n.stats?.contacts ?? '', 'Lượt liên hệ': n.stats?.contactTimes ?? '', 'Số đơn chốt': n.stats?.orders ?? '', 'Sản lượng chốt (tấn)': n.stats ? +(n.stats.kg / 1000).toFixed(3) : '',
-      'Khách mới chốt đơn': n.stats ? (n.stats.newCount ?? (n.stats.newCust || []).length) : '', 'Tên khách mới': (n.stats?.newCust || []).join(', '), 'Đã thu nợ': n.stats?.collected ?? '', 'Tổng số tiền khách còn nợ cần thu': n.stats?.debtTotal ?? '',
+      'Khách mới chốt đơn': n.stats ? (n.stats.newCount ?? (n.stats.newCust || []).length) : '', 'Tên khách mới': (n.stats?.newCust || []).join(', '), 'Đã thu nợ': n.stats?.collected ?? '', 'Đã nhắc nợ (khách)': n.stats?.remindCount ?? '', 'Số tiền đã nhắc nợ': n.stats?.remindAmount ?? '', 'Khách hẹn trả': n.stats?.remindPromise ?? '', 'Tổng số tiền khách còn nợ cần thu': n.stats?.debtTotal ?? '',
       'Quá hạn ≤7 ngày': n.stats?.late?.w1 ?? '', 'Quá hạn 8-14 ngày': n.stats?.late?.w2 ?? '', 'Quá hạn >14 ngày': n.stats?.late?.more ?? '',
       'Khách nợ >14 ngày': (n.stats?.longList || []).map((r) => `${r.name} (${Math.round(r.amount).toLocaleString('en-US')})`).join('; '),
       'Nguồn số thu nợ': n.stats?.collectedSrc || '', 'Thông tin thêm': (n.extrasView || []).filter((x) => x.label && x.value).map((x) => `${x.label}: ${x.value}`).join('; '),
