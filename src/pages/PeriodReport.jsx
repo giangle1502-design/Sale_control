@@ -132,9 +132,11 @@ export function usePeriodStats(owner, period) {
     const byName = new Set([...contactSet.values()].map((x) => norm(x || '').replace(/ /g, '')));
 
     const late = { w1: 0, w2: 0, more: 0 };
+    let debtTotal = 0; // tổng còn nợ (cả chưa đến hạn)
     const longM = new Map();
     inv.data.forEach((r) => {
       const rem = num(r.remaining); if (rem <= 0) return;
+      debtTotal += rem;
       const d = daysLate(r.dueDate || r.date, ref); if (!d) return;
       if (d <= 7) late.w1 += rem; else if (d <= 14) late.w2 += rem; else {
         late.more += rem;
@@ -162,7 +164,7 @@ export function usePeriodStats(owner, period) {
         };
       })(),
       late, longList: [...longM.values()].sort((a, b) => b.amount - a.amount),
-      debtAsOf: ref,
+      debtTotal, debtAsOf: ref,
     };
   }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds, snaps]);
 }
@@ -172,9 +174,9 @@ export const MANUAL = [
   ['contacts', 'Tổng số khách đã liên hệ', 'khách'], ['contactTimes', 'Số lượt liên hệ', 'lượt'],
   ['tons', 'Số lượng hàng đã chốt đơn', 'tấn'], ['orders', 'Số đơn đã chốt', 'đơn'],
   ['newCount', 'Số khách mới chốt đơn', 'khách'], ['collected', 'Tổng tiền đã thu nợ', 'đ'],
-  ['w1', 'Nợ quá hạn đến 1 tuần', 'đ'], ['w2', 'Nợ quá hạn 2 tuần', 'đ'], ['more', 'Nợ quá hạn hơn 2 tuần', 'đ'],
+  ['debtTotal', 'Tổng số tiền còn nợ', 'đ'], ['w1', 'Nợ quá hạn đến 1 tuần', 'đ'], ['w2', 'Nợ quá hạn 2 tuần', 'đ'], ['more', 'Nợ quá hạn hơn 2 tuần', 'đ'],
 ];
-const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes, tons: num(s.kg) / 1000, orders: s.orders, newCount: (s.newCust || []).length, collected: s.collected, w1: s.late?.w1, w2: s.late?.w2, more: s.late?.more }[k]);
+const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes, tons: num(s.kg) / 1000, orders: s.orders, newCount: (s.newCust || []).length, collected: s.collected, debtTotal: s.debtTotal, w1: s.late?.w1, w2: s.late?.w2, more: s.late?.more }[k]);
 export const autoOf = autoVal;
 const has = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 // Gộp số tự động + số tự nhập (m) + khách nợ lâu tự thêm (extra) → số liệu hiển thị
@@ -188,7 +190,7 @@ export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = [
   const ex = (extra || []).filter((r) => r.name && String(r.name).trim()).map((r) => ({ name: r.name, entity: '', owner: '', amount: num(r.amount), invoices: num(r.invoices) || '', maxDays: num(r.days), manual: true }));
   return {
     ...s, contacts: v('contacts'), contactTimes: v('contactTimes'), kg: v('tons') * 1000, orders: v('orders'),
-    newCount: v('newCount'), newCust: names, collected: v('collected'), late: { w1: v('w1'), w2: v('w2'), more: v('more') },
+    newCount: v('newCount'), newCust: names, collected: v('collected'), debtTotal: v('debtTotal'), late: { w1: v('w1'), w2: v('w2'), more: v('more') },
     longList: [...(s.longList || []), ...ex], man, extraOrders: eo,
   };
 }
@@ -196,7 +198,7 @@ export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = [
 // Bản tóm tắt để lưu kèm báo cáo (xem lại sau, không phụ thuộc dữ liệu đổi về sau)
 export const statsSnapshot = (s) => ({
   contacts: s.contacts, contactTimes: s.contactTimes, orders: s.orders, kg: s.kg, newCust: s.newCust, newCount: s.newCount ?? (s.newCust || []).length, collected: s.collected,
-  late: s.late, longList: (s.longList || []).slice(0, 60), debtAsOf: s.debtAsOf, man: s.man || {},
+  late: s.late, debtTotal: s.debtTotal ?? null, longList: (s.longList || []).slice(0, 60), debtAsOf: s.debtAsOf, man: s.man || {},
   collectedSrc: s.collectedSrc || '', collectedList: (s.collectedList || []).slice(0, 40), collectedPay: s.collectedPay ?? null, extraOrders: s.extraOrders || [],
 });
 
@@ -217,6 +219,7 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
           <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" />{(s.extraOrders || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#8a5a00', whiteSpace: 'normal' }}>gồm {s.extraOrders.length} đơn sale tự ghi ✎: {s.extraOrders.map((o) => `${o.name || '?'} ${num(o.tons).toLocaleString('en-US', { maximumFractionDigits: 3 })} tấn`).join(', ')}</div> : null}</td></tr>
           <tr><td style={cell}>Số khách mới chốt đơn</td><td style={numCell}>{nc}<M k="newCount" />{(s.newCust || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475', whiteSpace: 'normal' }}>{s.newCust.join(', ')}</div> : null}</td></tr>
           <tr><td style={cell}>Tổng số tiền đã thu nợ</td><td style={{ ...numCell, color: '#1b7a3a' }}>{money(s.collected)} đ<M k="collected" />{s.collectedSrc && !s.man?.collected ? <div style={{ fontWeight: 400, fontSize: 11, color: '#5b6475', whiteSpace: 'normal' }}>({s.collectedSrc})</div> : null}</td></tr>
+          {s.debtTotal != null && <tr><td style={{ ...cell, fontWeight: 700 }}>Tổng số tiền còn nợ</td><td style={{ ...numCell, fontSize: 15 }}>{money(s.debtTotal)} đ<M k="debtTotal" /><div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475' }}>trong đó chưa đến hạn {money(Math.max(0, num(s.debtTotal) - lateTotal))} đ · quá hạn {money(lateTotal)} đ</div></td></tr>}
           <tr><td style={{ ...cell, background: '#f4f6fa' }} colSpan={2}><b>Nợ quá hạn chưa thu</b> <span style={{ color: '#5b6475', fontSize: 12 }}>(theo công nợ hóa đơn đến {fmtDate(s.debtAsOf)})</span></td></tr>
           <tr><td style={cell}>· Quá hạn đến 1 tuần (1–7 ngày)</td><td style={numCell}>{money(s.late?.w1)} đ<M k="w1" /></td></tr>
           <tr><td style={cell}>· Quá hạn 2 tuần (8–14 ngày)</td><td style={{ ...numCell, color: '#b26a00' }}>{money(s.late?.w2)} đ<M k="w2" /></td></tr>
