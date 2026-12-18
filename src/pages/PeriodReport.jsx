@@ -6,6 +6,7 @@ import { useQuery } from '../lib/hooks';
 import { scopedQuery } from '../lib/data';
 import { addDays, fmtDate, norm, num, orderKg, REVENUE_STATUSES, today } from '../lib/utils';
 import { splitSnapshot, staffForGroup } from './Receivables';
+import { custId, isNewOf } from './EcountOrders';
 
 // ============================================================================
 // Báo cáo tuần / tháng dùng chung: tự tổng hợp số liệu của 1 sale (hoặc cả công ty) trong kỳ
@@ -70,6 +71,10 @@ export function usePeriodStats(owner, period) {
   const acts = useQuery(() => scopedQuery('activities', scope), deps);
   const ords = useQuery(() => scopedQuery('orders', scope), deps);
   const pays = useQuery(() => scopedQuery('payments', scope), deps);
+  // Đơn chốt nhập từ Ecount + khách mới/cũ; hàng đã giao (Ecount "Hàng đã xuất")
+  const ecO = useQuery(() => (owner ? query(collection(db, 'ecountOrders'), where('ownerEmail', '==', owner)) : query(collection(db, 'ecountOrders'), where('d', '>=', period.from), where('d', '<=', period.to))), deps);
+  const ecC = useQuery(() => (owner ? query(collection(db, 'ecountCust'), where('ownerEmail', '==', owner)) : query(collection(db, 'ecountCust'), where('firstDate', '>=', period.from))), deps);
+  const ship = useQuery(() => (owner ? query(collection(db, 'shipments'), where('ownerEmail', '==', owner)) : query(collection(db, 'shipments'), where('d', '>=', period.from), where('d', '<=', period.to))), deps);
   const notes = useQuery(() => (owner ? query(collection(db, 'debtNotes'), where('by', '==', owner)) : query(collection(db, 'debtNotes'), where('day', '>=', addDays(period.from, -180)))), deps);
 
   // Công nợ theo hóa đơn (lần nhập mới nhất của từng pháp nhân)
@@ -176,11 +181,20 @@ export function usePeriodStats(owner, period) {
       }
     });
     return {
-      loading: acts.loading || ords.loading || pays.loading || inv.loading || newCust === null || batchIds === null || snaps === null,
-      error: acts.error || ords.error || pays.error || notes.error || inv.error,
+      loading: acts.loading || ords.loading || pays.loading || inv.loading || ecO.loading || ecC.loading || ship.loading || newCust === null || batchIds === null || snaps === null,
+      error: acts.error || ords.error || pays.error || notes.error || inv.error || ecO.error || ecC.error || ship.error,
       contacts: byName.size, contactTimes: acts.data.filter((a) => inPer(a.date || '')).length + dn.length,
-      orders: rev.length, kg: rev.reduce((s, o) => s + orderKg(o), 0),
-      newCust: newCust || [],
+      ...(() => {
+        const ec = ecO.data.filter((o) => !o.excluded && inPer(o.d || ''));
+        const sh = ship.data.filter((r) => inPer(r.d || ''));
+        const delivered = { deliveredKg: sh.reduce((t, r) => t + num(r.q), 0), deliveredDocs: new Set(sh.map((r) => r.dn || r.so)).size };
+        if (!ec.length) return { orders: rev.length, kg: rev.reduce((t, o) => t + orderKg(o), 0), newCust: newCust || [], ordersSrc: rev.length ? 'theo đơn tạo trên app' : '', ...delivered };
+        const cm = new Map(ecC.data.map((c) => [c.id, c]));
+        const ids = new Set(ec.map((o) => custId(o.entity, o.cc, o.cn)));
+        const nc = []; let unk = 0;
+        ids.forEach((id) => { const c = cm.get(id); const v = isNewOf(c); if (v === null || !c) unk += 1; else if (v && inPer(c.firstDate || '')) nc.push(c.cn); });
+        return { orders: new Set(ec.map((o) => o.entity + o.so)).size, kg: ec.reduce((t, o) => t + num(o.q), 0), newCust: nc, ordersSrc: 'theo file đơn bán Ecount', newUnknown: unk, ...delivered };
+      })(),
       ...(() => {
         const payAmt = pays.data.filter((p) => inPer(p.date || '')).reduce((s, p) => s + num(p.amount), 0);
         const pairs = snapPairs(snaps || [], period.from, period.to);
@@ -197,18 +211,18 @@ export function usePeriodStats(owner, period) {
       remindList: [...rm.keys()].map((k) => { const n = (hist.get(k) || [])[0]; return { name: n?.customerName || '', entity: n?.entity || '', owner: n?.custOwner || n?.by || '', debt: curDebt.has(k) ? curDebt.get(k) : null, ...story(k) }; }).sort((a, b) => num(b.debt) - num(a.debt)),
       debtTotal, debtAsOf: ref, remindCount: remind.count, remindAmount: remind.amount, remindPromise: remind.promise,
     };
-  }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds, snaps]);
+  }, [acts.data, ords.data, pays.data, notes.data, inv.data, newCust, rev, period.from, period.to, batchIds, snaps, ecO.data, ecC.data, ship.data]);
 }
 
 // Số liệu sale tự nhập (để trống = dùng số tự động)
 export const MANUAL = [
   ['contacts', 'Tổng số khách đã liên hệ', 'khách'], ['contactTimes', 'Số lượt liên hệ', 'lượt'],
-  ['tons', 'Số lượng hàng đã chốt đơn', 'tấn'], ['orders', 'Số đơn đã chốt', 'đơn'],
+  ['tons', 'Số lượng hàng đã chốt đơn', 'tấn'], ['orders', 'Số đơn đã chốt', 'đơn'], ['delivered', 'Số lượng đã giao khách', 'tấn'],
   ['newCount', 'Số khách mới chốt đơn', 'khách'], ['collected', 'Tổng tiền đã thu nợ', 'đ'],
   ['remindCount', 'Đã thông báo nhắc nợ', 'khách'], ['remindAmount', 'Số tiền đã nhắc nợ', 'đ'], ['remindPromise', 'Khách hẹn trả', 'đ'],
   ['debtTotal', 'Tổng số tiền khách còn nợ cần thu', 'đ'], ['w1', 'Nợ quá hạn đến 1 tuần', 'đ'], ['w2', 'Nợ quá hạn 2 tuần', 'đ'], ['more', 'Nợ quá hạn hơn 2 tuần', 'đ'],
 ];
-const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes, tons: num(s.kg) / 1000, orders: s.orders, newCount: (s.newCust || []).length, collected: s.collected, remindCount: s.remindCount, remindAmount: s.remindAmount, remindPromise: s.remindPromise, debtTotal: s.debtTotal, w1: s.late?.w1, w2: s.late?.w2, more: s.late?.more }[k]);
+const autoVal = (s, k) => ({ contacts: s.contacts, contactTimes: s.contactTimes, tons: num(s.kg) / 1000, orders: s.orders, delivered: num(s.deliveredKg) / 1000, newCount: (s.newCust || []).length, collected: s.collected, remindCount: s.remindCount, remindAmount: s.remindAmount, remindPromise: s.remindPromise, debtTotal: s.debtTotal, w1: s.late?.w1, w2: s.late?.w2, more: s.late?.more }[k]);
 export const autoOf = autoVal;
 const has = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 // Gộp số tự động + số tự nhập (m) + khách nợ lâu tự thêm (extra) → số liệu hiển thị
@@ -221,7 +235,7 @@ export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = [
   const names = newNames.trim() ? newNames.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [...(s.newCust || []), ...eo.filter((o) => o.isNew && o.name).map((o) => o.name.trim())];
   const ex = (extra || []).filter((r) => r.name && String(r.name).trim()).map((r) => ({ name: r.name, entity: '', owner: '', amount: num(r.amount), invoices: num(r.invoices) || '', maxDays: num(r.days), manual: true }));
   return {
-    ...s, contacts: v('contacts'), contactTimes: v('contactTimes'), kg: v('tons') * 1000, orders: v('orders'),
+    ...s, contacts: v('contacts'), contactTimes: v('contactTimes'), kg: v('tons') * 1000, orders: v('orders'), deliveredKg: v('delivered') * 1000,
     newCount: v('newCount'), newCust: names, collected: v('collected'), remindCount: v('remindCount'), remindAmount: v('remindAmount'), remindPromise: v('remindPromise'), debtTotal: v('debtTotal'), late: { w1: v('w1'), w2: v('w2'), more: v('more') },
     longList: [...(s.longList || []), ...ex], man, extraOrders: eo,
   };
@@ -229,7 +243,7 @@ export function mergeStats(s, m = {}, extra = [], newNames = '', extraOrders = [
 
 // Bản tóm tắt để lưu kèm báo cáo (xem lại sau, không phụ thuộc dữ liệu đổi về sau)
 export const statsSnapshot = (s) => ({
-  contacts: s.contacts, contactTimes: s.contactTimes, orders: s.orders, kg: s.kg, newCust: s.newCust, newCount: s.newCount ?? (s.newCust || []).length, collected: s.collected,
+  contacts: s.contacts, contactTimes: s.contactTimes, orders: s.orders, kg: s.kg, ordersSrc: s.ordersSrc || '', newUnknown: s.newUnknown || 0, deliveredKg: s.deliveredKg ?? null, deliveredDocs: s.deliveredDocs ?? null, newCust: s.newCust, newCount: s.newCount ?? (s.newCust || []).length, collected: s.collected,
   late: s.late, debtTotal: s.debtTotal ?? null, remindCount: s.remindCount ?? null, remindAmount: s.remindAmount ?? null, remindPromise: s.remindPromise ?? null, longList: (s.longList || []).slice(0, 60), remindList: (s.remindList || []).slice(0, 40), debtAsOf: s.debtAsOf, man: s.man || {},
   collectedSrc: s.collectedSrc || '', collectedList: (s.collectedList || []).slice(0, 40), collectedPay: s.collectedPay ?? null, extraOrders: s.extraOrders || [],
 });
@@ -260,11 +274,13 @@ export function ReportCard({ title, who, s, note, showOwner, staffName, extras =
     <div style={{ background: '#fff', color: '#1d2433', padding: 18, width: 860, maxWidth: '100%', fontFamily: 'Inter, Arial, sans-serif', fontSize: 14, border: '1px solid #e3e8f0', borderRadius: 8 }}>
       <div style={{ fontSize: 18, fontWeight: 700, color: '#14213d' }}>{title}</div>
       <div style={{ color: '#5b6475', marginBottom: 10 }}>{who}</div>
-      <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%', tableLayout: 'fixed' }}>
+        <colgroup><col style={{ width: '42%' }} /><col /></colgroup>
         <tbody>
           <tr><td style={cell}>Tổng số khách đã liên hệ</td><td style={numCell}>{num(s.contacts).toLocaleString('en-US')} khách<M k="contacts" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.contactTimes).toLocaleString('en-US')} lượt)</span></td></tr>
-          <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" />{(s.extraOrders || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#8a5a00', whiteSpace: 'normal' }}>gồm {s.extraOrders.length} đơn sale tự ghi ✎: {s.extraOrders.map((o) => `${o.name || '?'} ${num(o.tons).toLocaleString('en-US', { maximumFractionDigits: 3 })} tấn`).join(', ')}</div> : null}</td></tr>
-          <tr><td style={cell}>Số khách mới chốt đơn</td><td style={numCell}>{nc}<M k="newCount" />{(s.newCust || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475', whiteSpace: 'normal' }}>{s.newCust.join(', ')}</div> : null}</td></tr>
+          <tr><td style={cell}>Tổng số lượng hàng đã chốt đơn</td><td style={numCell}>{tons(s.kg)} tấn<M k="tons" /> <span style={{ fontWeight: 400, color: '#5b6475' }}>({num(s.orders)} đơn)</span><M k="orders" />{s.ordersSrc && !s.man?.tons ? <div style={{ fontWeight: 400, fontSize: 11, color: '#5b6475' }}>({s.ordersSrc})</div> : null}{(s.extraOrders || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#8a5a00', whiteSpace: 'normal' }}>gồm {s.extraOrders.length} đơn sale tự ghi ✎: {s.extraOrders.map((o) => `${o.name || '?'} ${num(o.tons).toLocaleString('en-US', { maximumFractionDigits: 3 })} tấn`).join(', ')}</div> : null}</td></tr>
+          {s.deliveredKg != null && <tr><td style={cell}>Số lượng đã giao khách</td><td style={numCell}>{tons(s.deliveredKg)} tấn<M k="delivered" />{s.deliveredDocs ? <span style={{ fontWeight: 400, color: '#5b6475' }}> ({num(s.deliveredDocs)} phiếu giao)</span> : null}</td></tr>}
+          <tr><td style={cell}>Số khách mới chốt đơn</td><td style={numCell}>{nc}<M k="newCount" />{s.newUnknown > 0 && !s.man?.newCount ? <div style={{ fontWeight: 400, fontSize: 11, color: '#c62828' }}>còn {s.newUnknown} khách sale chưa xác định mới/cũ</div> : null}{(s.newCust || []).length ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475', whiteSpace: 'normal' }}>{s.newCust.slice(0, 8).join('; ')}{s.newCust.length > 8 ? ` … và ${s.newCust.length - 8} khách khác` : ''}</div> : null}</td></tr>
           <tr><td style={cell}>Tổng số tiền đã thu nợ</td><td style={{ ...numCell, color: '#1b7a3a' }}>{money(s.collected)} đ<M k="collected" />{s.collectedSrc && !s.man?.collected ? <div style={{ fontWeight: 400, fontSize: 11, color: '#5b6475', whiteSpace: 'normal' }}>({s.collectedSrc})</div> : null}</td></tr>
           {s.remindCount != null && <tr><td style={cell}>Đã thông báo nhắc nợ</td><td style={numCell}>{num(s.remindCount).toLocaleString('en-US')} khách<M k="remindCount" /> · {money(s.remindAmount)} đ<M k="remindAmount" />{num(s.remindPromise) > 0 || s.man?.remindPromise ? <div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475' }}>khách hẹn trả {money(s.remindPromise)} đ<M k="remindPromise" /></div> : null}</td></tr>}
           {s.debtTotal != null && <tr><td style={{ ...cell, fontWeight: 700 }}>Tổng số tiền khách còn nợ cần thu</td><td style={{ ...numCell, fontSize: 15 }}>{money(s.debtTotal)} đ<M k="debtTotal" /><div style={{ fontWeight: 400, fontSize: 12, color: '#5b6475' }}>trong đó chưa đến hạn {money(Math.max(0, num(s.debtTotal) - lateTotal))} đ · quá hạn {money(lateTotal)} đ</div></td></tr>}

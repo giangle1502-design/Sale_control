@@ -19,6 +19,7 @@ import Settings from './pages/Settings';
 import SalesAnalysis from './pages/SalesAnalysis';
 import PurchaseRequests from './pages/PurchaseRequests';
 import Shipments from './pages/Shipments';
+import EcountOrders from './pages/EcountOrders';
 import Inventory from './pages/Inventory';
 import Chat from './pages/Chat';
 import Gifts from './pages/Gifts';
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="hoat-dong" element={<Activities />} />
         <Route path="bao-gia" element={<Quotes />} />
         <Route path="don-hang" element={<Orders />} />
+        <Route path="don-chot" element={<EcountOrders />} />
         <Route path="cong-no" element={<Debts />} />
         <Route path="cong-viec" element={<Tasks />} />
         <Route path="qua-tang" element={<Gifts />} />

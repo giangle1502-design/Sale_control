@@ -119,6 +119,23 @@ service cloud.firestore {
       allow write: if isAdmin() || isAccountant();
     }
 
+    // Đơn chốt (Ecount): quản trị nhập file; sale xem đơn của mình, chỉ được đánh dấu / bỏ đánh dấu "Loại bỏ"
+    match /ecountOrders/{id} {
+      allow read: if isAdmin() || isAccountant() || (isStaff() && resource.data.ownerEmail == me());
+      allow write: if isAdmin();
+      allow update: if isStaff() && resource.data.ownerEmail == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['excluded', 'excludeNote', 'excludedBy', 'excludedAt'])
+        && request.resource.data.excludedBy == me();
+    }
+    // Khách của đơn chốt Ecount: sale tự xác nhận khách mới / khách cũ
+    match /ecountCust/{id} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+      allow update: if isStaff() && resource.data.ownerEmail == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isNew', 'setBy', 'setAt'])
+        && request.resource.data.setBy == me();
+    }
+
     // Hàng đã xuất (Ecount, nhập theo ngày/tuần): admin xem & nhập; sale xem dòng của mình
     match /shipments/{id} {
       allow read: if (isStaff() && (isAdmin() || ownsExisting())) || hasPerm('payroll', ['giam_doc']);

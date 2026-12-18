@@ -12,6 +12,7 @@ const NAV = [
   ['/nhat-ky', '📝', 'Báo cáo tuần/tháng'],
   ['/hoat-dong', '📞', 'Hoạt động KH'],
   ['/bao-gia', '📄', 'Báo giá'],
+  ['/don-chot', '📥', 'Đơn chốt (Ecount)'],
   ['/don-hang', '📦', 'Đơn hàng'],
   ['/hang-da-xuat', '🚚', 'Hàng đã xuất'],
   ['/ton-kho', '🏭', 'Tồn kho & Hàng về'],
