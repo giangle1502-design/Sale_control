@@ -5,6 +5,7 @@ import { prUrgency, usePendingPurchases } from '../pages/PurchaseRequests';
 import { useChatAlerts } from '../pages/Chat';
 import { useColumnResize } from '../lib/colResize';
 import { HR_NAV } from '../pages/HrFrame';
+import { useNewVersion } from '../lib/version';
 
 const NAV = [
   ['/', '📊', 'Tổng quan'],
@@ -36,6 +37,7 @@ export default function Layout() {
   useColumnResize(mainRef);
   const pendingPR = usePendingPurchases();
   const chat = useChatAlerts();
+  const fresh = useNewVersion();
   const urgentPR = pendingPR.some((r) => prUrgency(r));
   const items = isAccountant ? [['/cong-no', '💰', 'Công nợ'], ['/tro-chuyen', '💬', 'Trò chuyện']] : isAdmin ? [...NAV, ...ADMIN_NAV] : NAV;
   return (
@@ -67,6 +69,12 @@ export default function Layout() {
       </aside>
       {open && <div className="side-bg" onClick={() => setOpen(false)} />}
       <main ref={mainRef}>
+        {fresh && (
+          <div style={{ background: '#fff6e0', border: '1px solid #f0c36d', borderRadius: 8, padding: '8px 12px', marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>🔄 App vừa có bản cập nhật mới. Bấm <b>Tải lại</b> (hoặc chuyển sang mục khác, app tự tải lại).</span>
+            <button className="btn sm primary" onClick={() => window.location.reload()}>Tải lại ngay</button>
+          </div>
+        )}
         <button className="menu-btn" onClick={() => setOpen(true)}>☰</button>
         <Outlet />
       </main>
